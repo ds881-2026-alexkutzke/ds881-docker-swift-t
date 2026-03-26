@@ -1,0 +1,10 @@
+.git
+.gitignore
+.build
+.swiftpm
+.vscode
+.idea
+*.log
+*.tmp
+*.swp
+.DS_Store
