@@ -5,13 +5,13 @@
 # Não seria aconselhado usar alpine no caso do Swift pois ele é compilado nativamente e precisa da biblioteca "glibc" (padrão do Ubuntu).
 # Por isso o uso do jammy, que é a versão mais recente do Ubuntu.
 FROM swift:5.9-jammy AS build
-
 WORKDIR /build
 
 # Copia de apenas os arquivos de definição de pacotes primeiro
 # É boa prática de otimização agrupar os arquivos de configuração em uma camada 
 COPY ./Package.swift ./Package.resolved* ./
-RUN swift package resolve
+RUN --mount=type=cache,target=/root/.cache/org.swift.swiftpm \
+    swift package resolve
 
 COPY . .
 
@@ -20,9 +20,12 @@ COPY . .
 # --static-swift-stdlib: Inclui as bibliotecas do Swift no binário para não depender delas no SO final.
 # -Xlinker --gc-sections: Remove código morto.
 # strip e --strip-all: Remove símbolos de debug.
-RUN swift build -c release --static-swift-stdlib \
+RUN --mount=type=cache,target=/root/.cache/org.swift.swiftpm \
+    --mount=type=cache,target=/build/.build \
+    swift build -c release --static-swift-stdlib \
     -Xlinker --gc-sections \
-    && strip --strip-all .build/release/App 
+    && strip --strip-all .build/release/App \
+    && cp .build/release/App /tmp/App
 
 # -----------------------------------------------------    
 
@@ -33,17 +36,19 @@ FROM ubuntu:jammy AS compress
 RUN apt-get update && \
     apt-get install -y --no-install-recommends upx-ucl && \
     rm -rf /var/lib/apt/lists/*
-COPY --from=build /build/.build/release/App /app/App
+COPY --from=build /tmp/App /app/App
 RUN upx --best --lzma /app/App
 
 # -----------------------------------------------------    
 
 # Uso de distroless, que é muito mais otimizado. O problema com o distroless é que é preciso adicionar as libs usadas pelo programa.
 # Mas, no programa da calculadora, não tem nenhuma biblioteca adicional, então não precisei adicionar nada.
-FROM gcr.io/distroless/cc-debian12
-COPY --from=compress /app/App /app/App
+FROM gcr.io/distroless/cc-debian12:nonroot
+WORKDIR /app
+COPY --from=compress --chown=nonroot:nonroot /app/App /app/App
 
 EXPOSE 8080
+USER nonroot
 # Como não há shell no Distroless, usa-se o formato JSON para o ENTRYPOINT.
 ENTRYPOINT ["/app/App"]
 
